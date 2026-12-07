@@ -3,7 +3,8 @@
 # Мак как запасной хост на случай, когда основной Windows-бокс недоступен (бэклог п.33a).
 #
 #   tools/build-dist-mac.sh [--signpost-url https://<свой>.up.railway.app] [--hub-name <имя>] [--publish] \
-#       [--kb-remote <git-url>] [--port 5099] [--tools-root <каталог>] [--watchdog-hours 6]
+#       [--kb-remote <git-url>] [--port 5099] [--tools-root <каталог>] [--watchdog-hours 6] \
+#       [--erp-port <порт> --erp-token-file <путь к файлу токена локального API ERP>]
 #
 # Параметры запоминаются в secrets/mac-dist.env (вне git), повторная сборка запускается без них.
 # Домена и Cloudflare Tunnel у hub больше нет (2026-11-26, specs/002): hub доступен по LAN и через
@@ -36,6 +37,8 @@ while [ $# -gt 0 ]; do
         --port) PORT="$2"; shift 2 ;;
         --tools-root) TOOLS_ROOT="$2"; shift 2 ;;
         --watchdog-hours) WATCHDOG_HOURS="$2"; shift 2 ;;
+        --erp-port) ERP_PORT="$2"; shift 2 ;;
+        --erp-token-file) ERP_TOKEN_FILE="$2"; shift 2 ;;
         *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
     esac
 done
@@ -47,6 +50,16 @@ WATCHDOG_HOURS="${WATCHDOG_HOURS:-6}"
 SIGNPOST_URL="${SIGNPOST_URL:-}"
 SIGNPOST_URL="${SIGNPOST_URL%/}"
 HUB_NAME="${HUB_NAME:-mac}"
+# Локальный API ERP для `sz get/fetch` (как -ErpPort/-ErpTokenFile в build-dist.ps1). Пусто — команда
+# честно скажет «адрес не задан». Запоминается в secrets/mac-dist.env: пересборка без параметров не теряет.
+ERP_PORT="${ERP_PORT:-}"
+ERP_TOKEN_FILE="${ERP_TOKEN_FILE:-}"
+case "$ERP_PORT" in
+    '') ;;
+    *[!0-9]*) echo "--erp-port: нужен номер порта" >&2; exit 2 ;;
+esac
+ERP_BASE_URL=""
+[ -z "$ERP_PORT" ] || ERP_BASE_URL="http://127.0.0.1:$ERP_PORT"
 
 # Секреты флота — до записи env: tools/fleet-mac.sh переносит прежний TOKEN мака в agent-tokens.txt.
 if [ ! -f secrets/fleet.json ]; then
@@ -73,6 +86,8 @@ HUB_NAME='$HUB_NAME'
 PORT='$PORT'
 TOOLS_ROOT='$TOOLS_ROOT'
 WATCHDOG_HOURS='$WATCHDOG_HOURS'
+ERP_PORT='$ERP_PORT'
+ERP_TOKEN_FILE='$ERP_TOKEN_FILE'
 EOF
 umask 022
 
@@ -109,6 +124,18 @@ if [ ! -f "$ssh_cache/sshd.exe" ]; then
     unzip -q "$tmp/ssh.zip" -d "$tmp"
     mkdir -p "$ssh_cache"
     cp -R "$tmp/OpenSSH-Win64/" "$ssh_cache/"
+    rm -rf "$tmp"
+fi
+# VC++ runtime x64 для libzt.dll: на чистой винде без VC++ Redistributable libzt не грузится, ZT не
+# поднимается, и клиент вне LAN не находит hub (СЗ 170967, бэклог п.285). build-dist.ps1 берёт DLL из
+# System32 — на маке её нет, поэтому качаем официальный vc_redist.x64.exe и вынимаем DLL из него.
+vc_cache=client-tools/vcredist-x64
+if [ ! -f "$vc_cache/vcruntime140_1.dll" ]; then
+    echo "-- качаю VC++ Redistributable x64 (DLL для libzt)"
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+    python3 -I tools/extract-vcredist.py "$tmp/vc_redist.x64.exe" "$vc_cache" \
+        || { rm -rf "$vc_cache"; echo "!! VC++ runtime не извлечён — клиенты без redist останутся без ZT" >&2; exit 1; }
     rm -rf "$tmp"
 fi
 cf_client="$TOOLS_ROOT/cloudflared/cloudflared.exe"
@@ -148,6 +175,9 @@ cp dist/client/SzDiag.Agent.exe dist/client/service_key.pub dist/client/fleet-si
     dist/client/version.txt dist/client/build-info.json "$pkg/"
 # libzt (ZeroTier) — нативная, в single-file не вшивается: без неё агент работает без ZT.
 cp dist/client/libzt.dll "$pkg/" 2>/dev/null || echo "   нет dist/client/libzt.dll — агент из этого пакета будет без ZT"
+# ...и её VC++ runtime (app-local копия разрешена лицензией redist) — как в build-dist.ps1.
+cp "$vc_cache"/msvcp140.dll "$vc_cache"/vcruntime140.dll "$vc_cache"/vcruntime140_1.dll dist/client/
+cp "$vc_cache"/msvcp140.dll "$vc_cache"/vcruntime140.dll "$vc_cache"/vcruntime140_1.dll "$pkg/"
 cp dist/client/testsuite.json "$pkg/" 2>/dev/null || true
 cp -R dist/client/ssh "$pkg/ssh"
 agent_dist=dist/host/hub/agent-dist
@@ -281,9 +311,15 @@ cat > dist/host/cli/appsettings.json <<EOF
   "HubBaseUrl": "http://localhost:$PORT",
   "ManagementToken": "$MGMT_TOKEN",
   "KbRoot": "$kb",
-  "SshKeyPath": "$root/secrets/svc_diag_key"
+  "SshKeyPath": "$root/secrets/svc_diag_key",
+  "Erp": {
+    "BaseUrl": "$ERP_BASE_URL",
+    "TokenFile": "$ERP_TOKEN_FILE",
+    "TimeoutSeconds": 600
+  }
 }
 EOF
+[ -n "$ERP_BASE_URL" ] || echo "-- ERP не настроен: sz get/fetch дадут exit 3 — пересобери с --erp-port <порт> --erp-token-file <путь>"
 
 cat > dist/host/desk/appsettings.json <<EOF
 {

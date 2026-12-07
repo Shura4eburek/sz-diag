@@ -28,6 +28,10 @@ public static class AgentHubFinder
         {
             // Отвергнутые источники — и при удаче, и особенно при неудаче: «почему не нашёл» видно сразу.
             foreach (var r in locator.LastRejected) log($"поиск hub — отвергнут {r}");
+            // zt-адрес отвергнут как «режим не поддерживается» — оператору нужна настоящая причина
+            // в окне агента, а не только в логе (на 170967 она пряталась за «не отвечает через сеть»).
+            if (loc is null && zt is null && ZtHubSession.UnavailableReason is { } why)
+                log($"ZeroTier не поднят: {why}");
         }
         return loc;
     }

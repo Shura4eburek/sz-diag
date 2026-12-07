@@ -40,11 +40,44 @@ public sealed class ZtHubSession : IDisposable
 
     private static IZtNode? Libzt(string s, string n, TimeSpan t, Action<string>? l) => LibztNode.Start(s, n, t, l);
 
+    /// <summary>Почему ZT в этом процессе не поднимется, хотя libzt.dll лежит рядом; null — грузится
+    /// (или файла нет вовсе — тогда агент просто без ZT, как до US3). На чистой винде без VC++
+    /// Redistributable libzt падала DllNotFoundException уже на пробе, а агент писал «hub не
+    /// отвечает через сеть» — СЗ 170967 (2026-12-07), бэклог п.285.</summary>
+    public static string? UnavailableReason => LibraryLoadError.Value;
+
+    private static readonly Lazy<string?> LibraryLoadError = new(() =>
+    {
+        if (!LibraryPresent || !OperatingSystem.IsWindows()) return null;
+        var path = Path.Combine(AppContext.BaseDirectory, "libzt.dll");
+        if (System.Runtime.InteropServices.NativeLibrary.TryLoad(path, out var handle))
+        {
+            System.Runtime.InteropServices.NativeLibrary.Free(handle);
+            return null;
+        }
+        var missing = new[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" }
+            .Where(d => !File.Exists(Path.Combine(AppContext.BaseDirectory, d))
+                     && !File.Exists(Path.Combine(Environment.SystemDirectory, d)))
+            .ToArray();
+        return missing.Length > 0
+            ? $"libzt.dll не загружается — нет VC++ runtime x64 ({string.Join(", ", missing)}): " +
+              "поставить vc_redist.x64.exe или положить эти DLL рядом с агентом"
+            : "libzt.dll не загружается (зависимости на месте — битый файл или не та разрядность?)";
+    });
+
+    private static bool Usable(Action<string>? log)
+    {
+        if (!LibraryPresent) return false;
+        if (UnavailableReason is not { } why) return true;
+        log?.Invoke($"zt: {why}");
+        return false;
+    }
+
     public static ZtHubSession? ForSession(string sz, Action<string>? log) =>
-        LibraryPresent ? new ZtHubSession(ZtStorage.ForSession(sz), Libzt, log) : null;
+        Usable(log) ? new ZtHubSession(ZtStorage.ForSession(sz), Libzt, log) : null;
 
     public static ZtHubSession? ForRevert(Action<string>? log) =>
-        LibraryPresent ? new ZtHubSession(ZtStorage.Throwaway(), Libzt, log, alwaysWipe: true) : null;
+        Usable(log) ? new ZtHubSession(ZtStorage.Throwaway(), Libzt, log, alwaysWipe: true) : null;
 
     /// <summary>Проба zt-адреса hub для <see cref="Contracts.HubLocator"/>: поднять ноду в сети и
     /// дождаться /healthz через неё. Неудача — нода гасится (и storage стирается, если его
