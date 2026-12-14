@@ -7,9 +7,15 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 #
 #   szcli exec <СЗ> -f tools\recipes\client\msi-center-install.ps1 --detach
 
-$exe = 'C:\szdiag-tmp\MSI-Center\MSI Center_2.0.73.0.exe'
+# Грабля (СЗ 169863): версия в имени файла меняется (2.0.73.0 → 2.0.76.0) — ищем по маске.
+$exe = Get-ChildItem 'C:\szdiag-tmp\MSI-Center' -Filter 'MSI Center_*.exe' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 $log = 'C:\szdiag-tmp\msicenter-install.log'
-if (-not (Test-Path $exe)) { "нет инсталлятора: $exe"; exit 1 }
+if (-not $exe) { 'нет инсталлятора C:\szdiag-tmp\MSI-Center\MSI Center_*.exe'; exit 1 }
+"инсталлятор: $exe"
+$sig = Get-AuthenticodeSignature $exe
+"подпись: {0} / {1}" -f $sig.Status, $sig.SignerCertificate.Subject
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'MICRO-STAR') { 'подпись не MICRO-STAR — стоп'; exit 1 }
 
 '== ДО установки'
 Get-ChildItem "${env:ProgramFiles(x86)}\MSI\MSI Center" -Recurse -File -Filter '*.exe' -ErrorAction SilentlyContinue |
