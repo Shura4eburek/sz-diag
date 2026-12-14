@@ -603,11 +603,18 @@ stream-json --verbose --permission-mode <auto|default> --permission-prompt-tool 
 (`auto` по умолчанию). **Профиль** — `ClaudeProfiles.Discover(домашняя папка)`: каталоги `.claude*`
 с `.credentials.json` (`claude` = `~/.claude` без `CLAUDE_CONFIG_DIR`, `claude2` = `~/.claude2`);
 выбирается кнопкой при «Начать сессию», пишется в `SessionRecord.Profile` и закреплён за разговором
-(`DeskClaudeHost.ProfileFor`: пропавший с машины профиль — запуск невозможен, а не подмена). Процесс
+(`DeskClaudeHost.ProfileFor`: пропавший с машины профиль — запуск невозможен, а не подмена).
+**Смена аккаунта** — `ClaudeSession.SwitchProfileAsync(профиль, ProfileSwitchMode)`, кнопка профиля в
+шапке чата; посреди хода отказ (сначала «■»). `Continue` — `SessionDeps.MoveConversation` →
+`DeskClaudeHost.MoveConversation` → `ClaudeConversations.Copy`: `<профиль>\projects\<каталог>\<id>.jsonl`
+(+ папка `<id>\`) копируется в тот же `<каталог>` нового профиля, исходник остаётся, `session_id` тот же
+→ `--resume`. `Summary` — `session_id` сбрасывается, выжимка (реплики оператора + итоговый текст
+Claude, с конца, до `CarryoverLimit` = 24k) ложится в `SessionRecord.Carryover` и уходит в stdin перед
+первым сообщением нового разговора (в ленте её нет), затем стирается. Процесс
 стартует при **первом сообщении**, не при открытии чата. Схема событий — итоги спайка
 (`docs/superpowers/specs/2026-09-25-desk-spike-notes.md`), фикстуры — `tests/SzDiag.Claude.Tests/Fixtures`.
 
-**Файлы рядом с exe Desk:** `desk-sessions.json` (реестр `ключ → session_id, CreatedAt, Archived, Profile`),
+**Файлы рядом с exe Desk:** `desk-sessions.json` (реестр `ключ → session_id, CreatedAt, Archived, Profile, WorkDir, Carryover`),
 `desk-tokens.json` (токены и стоимость за локальные сутки), `sessions\<ключ>.jsonl` (журнал: сырой
 stream-json без служебных строк + строки `desk_user/desk_note/desk_permission_asked|answered/desk_crash`;
 лента после перезапуска Desk строится только из него), `run\<ключ>.mcp.json` (порт и токен MCP —

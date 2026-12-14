@@ -41,7 +41,18 @@ internal sealed class SessionHarness : IDisposable
             Processes.Add(p);
             return p;
         },
-        TimeProvider.System, timeouts ?? SessionTimeouts.Default, Limits: Limits));
+        TimeProvider.System, timeouts ?? SessionTimeouts.Default, Limits: Limits,
+        MoveConversation: (rec, to) =>
+        {
+            Moves.Add((rec, to));
+            return MoveError;
+        }));
+
+    /// <summary>Переносы разговора при смене аккаунта: (запись, новый профиль).</summary>
+    public List<(SessionRecord Record, string To)> Moves { get; } = new();
+
+    /// <summary>Что вернёт перенос: null — успех.</summary>
+    public string? MoveError { get; set; }
 
     public FakeClaudeProcess Last => Processes[^1];
 

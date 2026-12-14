@@ -12,13 +12,15 @@ public sealed partial class ChatViewModel : ObservableObject
     private readonly ITerminalLauncher _terminal;
     private readonly Action<Action> _ui;
     private readonly TimeProvider _time;
+    private readonly IReadOnlyList<string> _profiles;
     private DateTimeOffset _busySince;
     private ITimer? _ticker;
 
     public ChatViewModel(ClaudeSession session, PermissionBroker broker, ITerminalLauncher terminal, Action<Action> ui,
-        TimeProvider? time = null)
+        TimeProvider? time = null, IReadOnlyList<string>? profiles = null)
     {
         _time = time ?? TimeProvider.System;
+        _profiles = profiles ?? Array.Empty<string>();
         _session = session;
         _terminal = terminal;
         _ui = ui;
@@ -33,6 +35,11 @@ public sealed partial class ChatViewModel : ObservableObject
 
     /// <summary>Профиль Claude, в котором идёт разговор (показывается в шапке чата).</summary>
     public string? Profile => _session.Profile;
+
+    /// <summary>Аккаунты, на которые можно переключить разговор (все найденные, кроме текущего).</summary>
+    public IReadOnlyList<string> OtherProfiles => _profiles.Where(p => p != _session.Profile).ToList();
+
+    public bool CanSwitchProfile => OtherProfiles.Count > 0;
     public FeedBuilder Feed { get; }
     public ObservableCollection<FeedItemViewModel> Items => Feed.Items;
 
@@ -100,6 +107,9 @@ public sealed partial class ChatViewModel : ObservableObject
         State = _session.State;
         Queued = _session.Queued.Count;
         OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(Profile));
+        OnPropertyChanged(nameof(OtherProfiles));
+        OnPropertyChanged(nameof(CanSwitchProfile));
     }
 
     [RelayCommand]
@@ -123,6 +133,14 @@ public sealed partial class ChatViewModel : ObservableObject
 
     [RelayCommand]
     private void Restart() => _session.Restart();
+
+    /// <summary>Сменить аккаунт, продолжив тот же разговор (перенос + --resume).</summary>
+    [RelayCommand]
+    private Task SwitchContinue(string profile) => _session.SwitchProfileAsync(profile, ProfileSwitchMode.Continue);
+
+    /// <summary>Сменить аккаунт, начав новый разговор с выжимкой прежнего.</summary>
+    [RelayCommand]
+    private Task SwitchSummary(string profile) => _session.SwitchProfileAsync(profile, ProfileSwitchMode.Summary);
 
     [RelayCommand]
     private async Task OpenInTerminal()

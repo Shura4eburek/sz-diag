@@ -180,7 +180,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_chats.TryGetValue(key, out var vm)) return vm;
         var session = _chat.Sessions.Get(key);
         if (session is null) return null;
-        vm = new ChatViewModel(session, _chat.Broker, _chat.Terminal, _chat.Ui);
+        vm = new ChatViewModel(session, _chat.Broker, _chat.Terminal, _chat.Ui, profiles: _chat.Profiles);
         session.Changed += () => _chat.Ui(RefreshSessionBadges);
         _chats[key] = vm;
         return vm;

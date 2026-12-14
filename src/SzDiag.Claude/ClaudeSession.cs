@@ -12,6 +12,8 @@ public sealed record SessionTimeouts(TimeSpan StopGrace, TimeSpan InterruptWait)
 
 /// <param name="LaunchFor">Запись реестра (ключ, session_id для --resume, профиль) → параметры
 /// запуска; null — claude не найден.</param>
+/// <param name="MoveConversation">(запись, новый профиль) → перенести файл разговора в каталог
+/// нового профиля; null — успех, иначе причина отказа. Не задан — смена «с продолжением» недоступна.</param>
 public sealed record SessionDeps(
     SessionIndex Index,
     TranscriptStore Transcripts,
@@ -22,7 +24,19 @@ public sealed record SessionDeps(
     TimeProvider Time,
     SessionTimeouts Timeouts,
     Action<string>? Log = null,
-    LimitsLedger? Limits = null);
+    LimitsLedger? Limits = null,
+    Func<SessionRecord, string, string?>? MoveConversation = null);
+
+/// <summary>Как сменить аккаунт посреди заявки.</summary>
+public enum ProfileSwitchMode
+{
+    /// <summary>Тот же разговор: файл разговора копируется в каталог нового профиля, дальше --resume.</summary>
+    Continue,
+
+    /// <summary>Новый разговор: выжимка прежнего диалога уходит с первым сообщением. Дешевле по
+    /// контексту и не требует ни одного хода на старом аккаунте (он может упереться в лимит).</summary>
+    Summary,
+}
 
 /// <summary>Одна сессия Claude (спека 2026-09-25: 1 СЗ = 1 сессия). Процесс поднимается при первом
 /// сообщении, а не при открытии чата: до первого сообщения `claude -p` ничего не делает, а
@@ -174,6 +188,7 @@ public sealed class ClaudeSession
     {
         IClaudeProcess? process = null;
         var text = "";
+        string? carry = null;
         bool send;
         lock (_gate)
         {
@@ -198,6 +213,8 @@ public sealed class ClaudeSession
                     text = _queue.Dequeue();
                     AddLocked(new DeskUserMessage(text) { At = _d.Time.GetUtcNow() });
                     State = SessionState.Working;
+                    // В ленте — только текст оператора; выжимка уходит в claude перед ним.
+                    carry = _d.Index.Get(Key)?.Carryover;
                 }
             }
         }
@@ -206,7 +223,11 @@ public sealed class ClaudeSession
 
         try
         {
-            await process!.WriteLineAsync(ClaudeInput.UserMessage(text)).ConfigureAwait(false);
+            var payload = carry is { Length: > 0 } c ? c + "\n\n---\n\n" + text : text;
+            await process!.WriteLineAsync(ClaudeInput.UserMessage(payload)).ConfigureAwait(false);
+            if (carry is not null)
+                lock (_gate)
+                    if (_d.Index.Get(Key) is { } r) _d.Index.Put(r with { Carryover = null });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
         {
@@ -416,6 +437,104 @@ public sealed class ClaudeSession
     {
         await StopAsync().ConfigureAwait(false);
         Note("сессия открыта в терминале; пока он открыт, здесь не пиши — у разговора будет два писателя");
+    }
+
+    /// <summary>Предел выжимки: последние реплики, пока влезают. Больше — дороже первый ход, а
+    /// факты всё равно в kb.</summary>
+    internal const int CarryoverLimit = 24_000;
+
+    /// <summary>Сменить аккаунт Claude посреди заявки (кончился лимит, другой логин). Посреди хода
+    /// нельзя — сначала «■». Процесс останавливается; следующее сообщение поднимет его на новом
+    /// профиле. false — аккаунт не сменён, причина уже в ленте.</summary>
+    public async Task<bool> SwitchProfileAsync(string profile, ProfileSwitchMode mode)
+    {
+        lock (_gate)
+        {
+            if (State is SessionState.Working or SessionState.WaitingPermission or SessionState.AnsweringPeer)
+            {
+                AddLocked(new DeskNote("аккаунт не сменён: идёт ход — останови его «■» и повтори") { At = _d.Time.GetUtcNow() });
+                Changed?.Invoke();
+                return false;
+            }
+        }
+        var before = _d.Index.Get(Key) ?? new SessionRecord(Key, null, _d.Time.GetUtcNow(), false);
+        var from = before.Profile ?? "по умолчанию";
+        if (before.Profile == profile)
+        {
+            Note($"аккаунт уже {profile}");
+            return false;
+        }
+        await StopAsync().ConfigureAwait(false);
+
+        lock (_gate)
+        {
+            var r = _d.Index.Get(Key) ?? before;
+            string note;
+            if (r.SessionId is null)
+            {
+                // Разговора ещё нет — переносить нечего; прежняя выжимка (если была) остаётся.
+                _d.Index.Put(r with { Profile = profile });
+                note = $"аккаунт {from} → {profile}";
+            }
+            else if (mode == ProfileSwitchMode.Continue)
+            {
+                var error = _d.MoveConversation is null
+                    ? "перенос разговора между аккаунтами не настроен"
+                    : _d.MoveConversation(r, profile);
+                if (error is not null)
+                {
+                    AddLocked(new DeskNote($"аккаунт не сменён: {error}") { At = _d.Time.GetUtcNow() });
+                    Changed?.Invoke();
+                    return false;
+                }
+                _d.Index.Put(r with { Profile = profile });
+                note = $"аккаунт {from} → {profile}: разговор перенесён, следующее сообщение продолжит его (--resume)";
+            }
+            else
+            {
+                var carry = CarryoverLocked(from);
+                _d.Index.Put(r with { Profile = profile, SessionId = null, Carryover = carry });
+                note = carry is null
+                    ? $"аккаунт {from} → {profile}: новый разговор (выжимать было нечего)"
+                    : $"аккаунт {from} → {profile}: новый разговор, выжимка прежнего ({carry.Length:N0} симв.) уйдёт с первым сообщением";
+            }
+            AddLocked(new DeskNote(note) { At = _d.Time.GetUtcNow() });
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Диалог без вывода инструментов: реплики оператора и итоговый текст Claude, с конца,
+    /// пока влезают в <see cref="CarryoverLimit"/>. Модель не зовётся — старый аккаунт может
+    /// упереться в лимит, а выжимка нужна именно тогда.</summary>
+    private string? CarryoverLocked(string fromProfile)
+    {
+        var lines = new List<string>();
+        var size = 0;
+        for (var i = _history.Count - 1; i >= 0; i--)
+        {
+            var line = _history[i] switch
+            {
+                DeskUserMessage m => "Оператор: " + m.Text.Trim(),
+                AssistantText { ParentToolUseId: null } t when t.Text.Trim().Length > 0 => "Claude: " + t.Text.Trim(),
+                _ => null,
+            };
+            if (line is null) continue;
+            if (size + line.Length > CarryoverLimit)
+            {
+                if (lines.Count == 0) lines.Add(line[^CarryoverLimit..]);
+                break;
+            }
+            lines.Add(line);
+            size += line.Length + 2;
+        }
+        if (lines.Count == 0) return null;
+        lines.Reverse();
+        return $"[Продолжение заявки {Key} с другого аккаунта Claude] Прежний разговор шёл на аккаунте " +
+               $"{fromProfile}; ниже — выжимка его диалога (без вывода инструментов, последние реплики). " +
+               "Факты по заявке — в kb: перечитай их, прежде чем действовать, и не повторяй уже сделанное.\n\n" +
+               string.Join("\n\n", lines) +
+               "\n\n[конец выжимки — дальше новое сообщение оператора]";
     }
 
     /// <summary>После падения: снять «упала» и отправить то, что ждёт в очереди.</summary>

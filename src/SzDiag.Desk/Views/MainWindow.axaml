@@ -29,9 +29,44 @@
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Title}" Classes="title" VerticalAlignment="Center" />
                 <Border Classes="badge"
-                        IsVisible="{Binding ActiveChat.Profile, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+                        IsVisible="{Binding !ActiveChat.CanSwitchProfile, FallbackValue=False}">
                   <TextBlock Text="{Binding ActiveChat.Profile, FallbackValue=''}" Classes="caption secondary" />
                 </Border>
+                <!-- Смена аккаунта посреди заявки: тот же разговор (перенос + resume) или новый с выжимкой. -->
+                <Button x:Name="ProfileSwitchButton" Classes="ghost sm"
+                        ToolTip.Tip="Сменить аккаунт Claude для этой заявки"
+                        IsVisible="{Binding ActiveChat.CanSwitchProfile, FallbackValue=False}">
+                  <TextBlock Text="{Binding ActiveChat.Profile, FallbackValue='профиль', TargetNullValue='по умолчанию'}"
+                             Classes="caption secondary" VerticalAlignment="Center" />
+                  <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedLeft">
+                      <StackPanel Spacing="10" MinWidth="260">
+                        <TextBlock Text="Сменить аккаунт" Classes="body-medium" />
+                        <ItemsControl ItemsSource="{Binding ActiveChat.OtherProfiles, FallbackValue={x:Null}}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <StackPanel Spacing="4" Margin="0,0,0,8">
+                                <TextBlock Text="{Binding}" Classes="small" />
+                                <Button Classes="sm" HorizontalAlignment="Stretch"
+                                        ToolTip.Tip="Разговор копируется к этому аккаунту и продолжается через --resume"
+                                        Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ActiveChat.SwitchContinueCommand, FallbackValue={x:Null}}"
+                                        CommandParameter="{Binding}">
+                                  <TextBlock Text="Продолжить этот разговор" />
+                                </Button>
+                                <Button Classes="sm" HorizontalAlignment="Stretch"
+                                        ToolTip.Tip="Новый разговор: выжимка прежнего диалога уйдёт с первым сообщением"
+                                        Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ActiveChat.SwitchSummaryCommand, FallbackValue={x:Null}}"
+                                        CommandParameter="{Binding}">
+                                  <TextBlock Text="Новый разговор с выжимкой" />
+                                </Button>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                             IsVisible="{Binding ActiveChat, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <v:StatusDot Kind="{Binding ActiveChat.State, Converter={x:Static v:Converters.SessionStateToDot}, FallbackValue={x:Static v:DotKind.Done}}"

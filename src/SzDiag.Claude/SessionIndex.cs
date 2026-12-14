@@ -8,8 +8,11 @@ namespace SzDiag.Claude;
 /// Закреплён за сессией: разговор лежит в каталоге профиля, и --resume из другого его не найдёт.</param>
 /// <param name="WorkDir">Рабочий каталог разговора; null — каталог по умолчанию (репозиторий,
 /// разговоры до лёгкого CLAUDE.md заявок). Закреплён, как профиль: --resume ищет разговор по нему.</param>
+/// <param name="Carryover">Выжимка прежнего разговора после смены аккаунта «с выжимкой»: уходит
+/// в claude вместе с первым сообщением оператора нового разговора и стирается. Хранится в реестре,
+/// чтобы пережить перезапуск Desk между сменой и первым сообщением.</param>
 public sealed record SessionRecord(string Key, string? SessionId, DateTimeOffset CreatedAt, bool Archived,
-    string? Profile = null, string? WorkDir = null);
+    string? Profile = null, string? WorkDir = null, string? Carryover = null);
 
 /// <summary>Реестр `ключ → session_id` (`desk-sessions.json`). Битый файл — пустой реестр, а не
 /// падение окна: сессии можно начать заново, а разговоры остаются в профиле claude.</summary>

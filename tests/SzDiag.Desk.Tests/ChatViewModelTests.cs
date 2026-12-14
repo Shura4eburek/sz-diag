@@ -20,6 +20,20 @@ public class ChatViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task SwitchSummary_ChangesProfile_OffersTheOther()
+    {
+        var vm = new ChatViewModel(_h.Services.Sessions.Create("161432", "claude"), _h.Broker, _h.Terminal, a => a(),
+            profiles: _h.Services.Profiles);
+        Assert.Equal(new[] { "claude2" }, vm.OtherProfiles);
+        Assert.True(vm.CanSwitchProfile);
+
+        await vm.SwitchSummaryCommand.ExecuteAsync("claude2");
+
+        Assert.Equal("claude2", vm.Profile);
+        Assert.Equal(new[] { "claude" }, vm.OtherProfiles);
+    }
+
+    [Fact]
     public async Task Send_ClearsDraft_ShowsBubble_Working()
     {
         var vm = _h.Chat("161432");

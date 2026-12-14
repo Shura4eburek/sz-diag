@@ -9,6 +9,7 @@ public sealed class DeskClaudeHost : IAsyncDisposable
     private readonly string _runDir;
     private readonly string _baseDir;
     private readonly string _permissionMode;
+    private readonly string _home;
 
     private DeskClaudeHost(DeskOptions o, string baseDir)
     {
@@ -16,9 +17,10 @@ public sealed class DeskClaudeHost : IAsyncDisposable
         WorkDir = string.IsNullOrWhiteSpace(o.ClaudeWorkDir) ? FindRepoRoot(baseDir) : o.ClaudeWorkDir;
         SessionWorkDir = o.ResolveSessionWorkDir();
         KbRoot = o.ResolveKbRoot(baseDir);
-        Profiles = ClaudeProfiles.Discover(string.IsNullOrWhiteSpace(o.ClaudeHome)
+        _home = string.IsNullOrWhiteSpace(o.ClaudeHome)
             ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-            : o.ClaudeHome);
+            : o.ClaudeHome;
+        Profiles = ClaudeProfiles.Discover(_home);
         _permissionMode = string.IsNullOrWhiteSpace(o.PermissionMode) ? "auto" : o.PermissionMode;
         _baseDir = baseDir;
         _runDir = Path.Combine(baseDir, "run");
@@ -28,7 +30,7 @@ public sealed class DeskClaudeHost : IAsyncDisposable
             SessionIndex.Load(Path.Combine(baseDir, "desk-sessions.json")),
             new TranscriptStore(Path.Combine(baseDir, "sessions")),
             Tokens, Broker, LaunchFor, () => new ClaudeProcess(), TimeProvider.System,
-            SessionTimeouts.Default, DeskLog.Write, Limits));
+            SessionTimeouts.Default, DeskLog.Write, Limits, MoveConversation));
     }
 
     public string? ClaudeExe { get; }
@@ -79,6 +81,20 @@ public sealed class DeskClaudeHost : IAsyncDisposable
         => r.Profile is null
             ? Profiles.FirstOrDefault() ?? new ClaudeProfile("claude", null)
             : Profiles.FirstOrDefault(p => p.Name == r.Profile);
+
+    /// <summary>Каталог профиля на диске: у профиля по умолчанию CLAUDE_CONFIG_DIR не задан — это ~/.claude.</summary>
+    private string ConfigDirOf(ClaudeProfile p) => p.ConfigDir ?? Path.Combine(_home, ".claude");
+
+    /// <summary>Смена аккаунта «с продолжением»: разговор копируется в каталог нового профиля.</summary>
+    public string? MoveConversation(SessionRecord r, string toProfile)
+    {
+        if (r.SessionId is null) return null;
+        if (ProfileFor(r) is not { } from) return $"прежний профиль {r.Profile} не найден на машине";
+        if (Profiles.FirstOrDefault(p => p.Name == toProfile) is not { } to) return $"профиль {toProfile} не найден на машине";
+        var error = ClaudeConversations.Copy(ConfigDirOf(from), ConfigDirOf(to), r.SessionId);
+        DeskLog.Write($"сессия {r.Key}: перенос разговора {from.Name} → {to.Name}: {error ?? "ок"}");
+        return error;
+    }
 
     /// <summary>Конфиг MCP пишется заново на каждый запуск: порт и токен сервера меняются с
     /// каждым запуском Desk.</summary>
