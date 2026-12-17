@@ -15,6 +15,10 @@
 $Sz      = '161190'          # ← номер СЗ
 $Demo    = 'furmark-gl'      # ← furmark-gl | furmark-vk | furmark-knot-gl | furmark-knot-vk
 $MaxTime = 1200              # ← секунд
+# Разрешение параметром: 172007 — оператор попросил Knot в 8K (7680x4320), а оно было
+# зашито 1920x1080 и через --param не менялось.
+$Width   = 1920              # ← 7680 для 8K
+$Height  = 1080              # ← 4320 для 8K
 
 $proc = Get-CimInstance Win32_Process -Filter "Name='SzDiag.Agent.exe'" | Select-Object -First 1
 $fm = Join-Path (Split-Path $proc.ExecutablePath -Parent) 'tools\furmark\furmark.exe'
@@ -29,7 +33,7 @@ $sid = (New-Object Security.Principal.NTAccount($owner.Domain, $owner.User)).Tra
 $task = "szdiag-furmark-$Sz"
 # --disable-demo-options убирает интерактивную панель, --no-score-box — окно результата в конце
 # (иначе после прогона висит модалка и следующий запуск не стартует).
-$a = "--demo $Demo --width 1920 --height 1080 --max-time $MaxTime --no-score-box --disable-demo-options"
+$a = "--demo $Demo --width $Width --height $Height --max-time $MaxTime --no-score-box --disable-demo-options"
 $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
